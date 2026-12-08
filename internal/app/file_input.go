@@ -34,6 +34,7 @@ func readAPIBody(w http.ResponseWriter, r *http.Request) ([]byte, int, error) {
 	}
 	return body, 0, nil
 }
+
 const maxAttachmentFiles = 10
 
 // Chat 写法是 {type:file,file:{filename,file_data}}，Responses 是 input_file。
@@ -78,14 +79,17 @@ func materializeDocument(part map[string]interface{}, idx int) (pendingUpload, e
 		payload = payload[comma+1:]
 	}
 	if len(payload) > base64.StdEncoding.EncodedLen(maxFileBytes) {
-		return fail(fmt.Sprintf("exceeds the %d MiB inline file limit", maxFileBytes>>20))
+		return pendingUpload{}, fileTooLarge
 	}
 	data, err := base64.StdEncoding.Strict().DecodeString(payload)
 	if err != nil {
 		return fail("invalid base64 file_data")
 	}
-	if len(data) == 0 || len(data) > maxFileBytes {
-		return fail(fmt.Sprintf("expected a nonempty file within the %d MiB inline file limit", maxFileBytes>>20))
+	if len(data) > maxFileBytes {
+		return pendingUpload{}, fileTooLarge
+	}
+	if len(data) == 0 {
+		return fail("expected a nonempty file")
 	}
 	mt, err := resolveFileMIME(name, declared, data)
 	if err != nil {

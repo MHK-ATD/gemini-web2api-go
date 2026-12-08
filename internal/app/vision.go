@@ -45,11 +45,11 @@ func collectImages(messages []map[string]interface{}, proxyURL string) ([]pendin
 	totalBytes := 0
 	appendUpload := func(file pendingUpload) error {
 		if len(out) >= maxAttachmentFiles {
-			return fmt.Errorf("at most %d attachments per request", maxAttachmentFiles)
+			return fmt.Errorf("%w: at most %d attachments per request", fileTooLarge, maxAttachmentFiles)
 		}
 		totalBytes += len(file.Data)
 		if totalBytes > maxAttachmentBytes {
-			return fmt.Errorf("attachments exceed the %d MiB total inline limit", maxAttachmentBytes>>20)
+			return fmt.Errorf("%w: attachments exceed the %d MiB total inline limit", fileTooLarge, maxAttachmentBytes>>20)
 		}
 		out = append(out, file)
 		return nil
@@ -68,7 +68,7 @@ func collectImages(messages []map[string]interface{}, proxyURL string) ([]pendin
 			switch getStr(cm, "type") {
 			case "input_audio":
 				if len(out) >= maxAttachmentFiles {
-					return nil, fmt.Errorf("at most %d attachments per request", maxAttachmentFiles)
+					return nil, fmt.Errorf("%w: at most %d attachments per request", fileTooLarge, maxAttachmentFiles)
 				}
 				audio, ok := cm["input_audio"].(map[string]interface{})
 				if !ok {
@@ -77,7 +77,7 @@ func collectImages(messages []map[string]interface{}, proxyURL string) ([]pendin
 				format := strings.ToLower(getStr(audio, "format"))
 				mt := map[string]string{"wav": "audio/wav", "mp3": "audio/mpeg"}[format]
 				if mt == "" {
-					return nil, fmt.Errorf("audio %d: input_audio format must be wav or mp3", len(out)+1)
+					return nil, fileUnsupportedType
 				}
 				file, err := materializeDocument(map[string]interface{}{"type": "input_file", "filename": fmt.Sprintf("audio%d.%s", len(out)+1, format), "mime_type": mt, "file_data": getStr(audio, "data")}, len(out)+1)
 				if err != nil {
@@ -89,7 +89,7 @@ func collectImages(messages []map[string]interface{}, proxyURL string) ([]pendin
 				continue
 			case "file", "input_file":
 				if len(out) >= maxAttachmentFiles {
-					return nil, fmt.Errorf("at most %d attachments per request", maxAttachmentFiles)
+					return nil, fmt.Errorf("%w: at most %d attachments per request", fileTooLarge, maxAttachmentFiles)
 				}
 				file, err := materializeDocument(cm, len(out)+1)
 				if err != nil {
@@ -119,10 +119,10 @@ func collectImages(messages []map[string]interface{}, proxyURL string) ([]pendin
 				continue
 			}
 			if strings.TrimSpace(src) == "" {
-				continue
+				return nil, fileInvalid
 			}
 			if len(out) >= maxAttachmentFiles {
-				return nil, fmt.Errorf("at most %d attachments per request", maxAttachmentFiles)
+				return nil, fmt.Errorf("%w: at most %d attachments per request", fileTooLarge, maxAttachmentFiles)
 			}
 			img, err := materializeImage(src, proxyURL, len(out)+1)
 			if err != nil {
@@ -246,8 +246,7 @@ func newMediaUpload(data []byte, mime string, idx int) (pendingUpload, error) {
 	}
 	if strings.HasPrefix(mime, "video/") {
 		if len(data) > maxVideoBytes {
-			return pendingUpload{}, fmt.Errorf("video %d: %d bytes exceeds the %d-byte limit",
-				idx, len(data), maxVideoBytes)
+			return pendingUpload{}, fileTooLarge
 		}
 		return pendingUpload{
 			Data: data, Mime: mime, Kind: 2,
@@ -255,8 +254,7 @@ func newMediaUpload(data []byte, mime string, idx int) (pendingUpload, error) {
 		}, nil
 	}
 	if len(data) > maxImageBytes {
-		return pendingUpload{}, fmt.Errorf("image %d: %d bytes exceeds the %d-byte limit",
-			idx, len(data), maxImageBytes)
+		return pendingUpload{}, fileTooLarge
 	}
 	return pendingUpload{
 		Data: data, Mime: mime, Kind: 1,

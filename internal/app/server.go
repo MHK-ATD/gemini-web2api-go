@@ -138,7 +138,10 @@ func callGemini(prompt, latest string, mc ModelConfig, tools []map[string]interf
 		// res 非 nil：失败时它只带归属（哪个号 / 哪个出口），给 recordRequest 用
 		return "", nil, res, err
 	}
-	text := extractResponseText(res.Raw)
+	text := res.Text
+	if text == "" {
+		text = extractResponseTextWithCitations(res.Raw, mc.AskMeNotebook != nil)
+	}
 	// 画布：HTML 文档内联在响应里（不像图/乐要下载），从 immersive 结构里抠出来。
 	// 标准文本提取只拿到 preamble（"I will generate…"），文档在 inner[4][0][30]…，
 	// 用 extractCanvasDoc 单独取。
@@ -259,16 +262,13 @@ func handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	modelInput := getStr(req, "model")
-	if modelInput == "" {
-		modelInput = rtCfg().DefaultModel
-	}
-	modelName, modelCfg, err := resolveModel(modelInput)
-	if err != nil {
-		writeJSON(w, 400, map[string]interface{}{"error": map[string]string{"message": err.Error()}})
+	notebook, status, problem := askMeNotebookForRequest(r, body, req)
+	if status != 0 {
+		writeJSON(w, status, map[string]interface{}{"error": problem})
 		return
 	}
 
+	stream, _ := req["stream"].(bool)
 	messagesRaw, _ := req["messages"].([]interface{})
 	var messages []map[string]interface{}
 	for _, m := range messagesRaw {
@@ -276,6 +276,42 @@ func handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 			messages = append(messages, mm)
 		}
 	}
+
+	hasAttachments := false
+	for _, message := range messages {
+		parts, _ := message["content"].([]interface{})
+		for _, rawPart := range parts {
+			part, _ := rawPart.(map[string]interface{})
+			if attachmentPartType(part) {
+				hasAttachments = true
+			} else if hasFileFields(part) {
+				writeAskMeFileError(w, stream, fileInvalid)
+				return
+			}
+		}
+	}
+	if hasAttachments && !hasCookie() {
+		writeAskMeFileError(w, stream, fileUnavailable)
+		return
+	}
+
+	modelInput := getStr(req, "model")
+	if modelInput == "" {
+		modelInput = rtCfg().DefaultModel
+	}
+	modelName, modelCfg, err := resolveModel(modelInput)
+	if err != nil {
+		if hasAttachments {
+			writeAskMeFileError(w, stream, fileInvalid)
+			return
+		}
+		writeJSON(w, 400, map[string]interface{}{"error": map[string]string{"message": err.Error()}})
+		return
+	}
+
+	modelCfg.AskMeNotebook = notebook
+	modelCfg.askMeChat = true
+	modelCfg.askMeTemporary = askMeTemporaryRequested(r)
 
 	toolsRaw, _ := req["tools"].([]interface{})
 	var tools []map[string]interface{}
@@ -286,6 +322,10 @@ func handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := rejectUnsupported(req, messages); err != nil {
+		if hasAttachments {
+			writeAskMeFileError(w, stream, fileFailure(err, fileInvalid))
+			return
+		}
 		writeJSON(w, 400, map[string]interface{}{"error": map[string]string{
 			"message": err.Error(), "type": "invalid_request_error"}})
 		return
@@ -294,9 +334,14 @@ func handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	// 图片先解出来带着，真正上传要等挑完账号和出口（见 streamGenerate）。
 	images, err := collectImages(messages, "")
 	if err != nil {
-		writeJSON(w, 400, map[string]interface{}{"error": map[string]string{
-			"message": err.Error(), "type": "invalid_request_error"}})
+		writeAskMeFileError(w, stream, fileFailure(err, fileInvalid))
 		return
+	}
+	for _, image := range images {
+		if err := checkAskMeMediaType(image.Mime); err != nil {
+			writeAskMeFileError(w, stream, fileFailure(err, fileUnsupportedType))
+			return
+		}
 	}
 
 	prompt, latest := messagesToPrompt(messages, tools, req["tool_choice"])
@@ -305,7 +350,6 @@ func handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	stream, _ := req["stream"].(bool)
 	includeUsage := false
 	if so, ok := req["stream_options"].(map[string]interface{}); ok {
 		includeUsage, _ = so["include_usage"].(bool)
@@ -337,7 +381,7 @@ func handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	var text string
 	var toolCalls []ToolCall
 	var res *StreamResult
-	if rtCfg().MultiTurn && len(images) == 0 && modelCfg.Tool == 0 {
+	if !shouldUseEnterprise(modelCfg) && notebook == nil && !modelCfg.askMeTemporary && rtCfg().MultiTurn && len(images) == 0 && modelCfg.Tool == 0 {
 		// 多轮：按历史前缀识别续接，命中就只发新消息、历史留服务端。带 tools 也走这条。
 		text, toolCalls, res, err = callGeminiConv(messages, modelCfg, tools, req["tool_choice"], onDelta, onReasoning, conversationOptions{requestScope: conversationRequestScope(r, getStr(req, "prompt_cache_key"), getStr(req, "user"))})
 	} else {
@@ -345,6 +389,12 @@ func handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	}
 	ka.Stop() // 之后的收尾回到单 goroutine 写；Started() 也要在保活停下后再看
 	if err != nil {
+		if hasAttachments {
+			code := fileFailure(err, fileUpstreamFailed)
+			recordRequest("chat.completions", modelName, prompt, "", nil, code.status(), string(code), stream)
+			writeAskMeFileError(w, stream, code)
+			return
+		}
 		mde, downgraded := err.(*ModelDowngradedError)
 		status := 502
 		if downgraded {
@@ -396,7 +446,13 @@ func handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		finish = "tool_calls"
 	}
 
-	recordRequest("chat.completions", modelName, prompt, text, res, 200, "", stream)
+	metrics := res
+	if hasAttachments && res != nil {
+		safe := *res
+		safe.AccountLabel, safe.ProxyName, safe.UpstreamModel = "", "", ""
+		metrics = &safe
+	}
+	recordRequest("chat.completions", modelName, prompt, text, metrics, 200, "", stream)
 	if stream {
 		var usage map[string]int
 		if includeUsage {
@@ -421,7 +477,7 @@ func handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeJSON(w, 200, map[string]interface{}{
+	response := map[string]interface{}{
 		"id":      cid,
 		"object":  "chat.completion",
 		"created": created,
@@ -432,7 +488,11 @@ func handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 			"finish_reason": finish,
 		}},
 		"usage": usageOf(prompt, text, res),
-	})
+	}
+	if notebook != nil {
+		response["askme"] = notebook.responseMetadata(res.Raw)
+	}
+	writeJSON(w, 200, response)
 }
 
 // usageOf 是 buildUsageWithReasoning 的便捷包装，res 可能为 nil。

@@ -200,7 +200,9 @@ func validateRuntimeConfig(c RuntimeConfig) error {
 		}
 	}
 	if _, _, err := resolveModel(c.DefaultModel); err != nil {
-		return fmt.Errorf("default_model 不可用: %v", err)
+		if !(activeBackend() == backendEnterprise && enterpriseEnabled() && !hasCookie()) {
+			return fmt.Errorf("default_model 不可用: %v", err)
+		}
 	}
 	if c.Impersonate == "" {
 		return fmt.Errorf("impersonate 不能为空")

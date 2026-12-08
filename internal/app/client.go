@@ -235,7 +235,7 @@ func chromeClientHints() map[string]string {
 func fetchSite(host string) string {
 	host = strings.ToLower(host)
 	switch {
-	case host == "gemini.google.com":
+	case host == "gemini.google.com" || host == "vertexaisearch.cloud.google.com":
 		return "same-origin"
 	case host == "google.com" || strings.HasSuffix(host, ".google.com"):
 		return "same-site"

@@ -116,6 +116,14 @@ type ModelConfig struct {
 	// Cont, when set, sends this request as the next turn of an existing Gemini
 	// conversation (used for video extension: "reply to the video").
 	Cont *ConvRef
+	// AskMeNotebook is set only after the chat endpoint authenticates the notebook request.
+	AskMeNotebook      *AskMeNotebookRequest
+	askMeChat          bool
+	askMeTemporary     bool
+	EnterpriseBackend  bool
+	EnterpriseModelID  string
+	EnterpriseNoSearch bool
+	EnterpriseAgent    string
 }
 
 // wireMode 返回实际发出去的 mode（inner[79] / 模型 header 下标 14）：匿名且配了 AnonMode 时用它。
@@ -219,6 +227,9 @@ func hasCookie() bool {
 // 按 HexID + Thinking + Tool 判：Hydrogen 和付费档的 hex（Pro/Neon/Carbon）一律要登录，
 // 其余登录模型都被 Thinking 或 Tool 覆盖。
 func modelNeedsLogin(mc ModelConfig) bool {
+	if mc.EnterpriseBackend {
+		return true
+	}
 	return mc.HexID == hexPro31 || mc.HexID == hexFlash38 || mc.HexID == hexArgon4 || mc.HexID == hexNeon4 || mc.Thinking || mc.ThinkWire > 0 || mc.Tool > 0
 }
 
@@ -297,12 +308,35 @@ func temporaryChatFor(tool int) bool {
 // 上游已下线的（Retired）不管有没有 cookie 都排除。
 func availableModels() map[string]ModelConfig {
 	cookie := hasCookie()
+	if activeBackend() == backendEnterprise && enterpriseEnabled() {
+		cat := enterpriseCatalog()
+		out := make(map[string]ModelConfig, len(cat))
+		for k, v := range cat {
+			if !cookie && modelNeedsLogin(v) {
+				continue
+			}
+			out[k] = v
+		}
+		return out
+	}
 	out := make(map[string]ModelConfig, len(Models))
 	for k, v := range Models {
 		if v.Retired != "" || (!cookie && modelNeedsLogin(v)) {
 			continue
 		}
 		out[k] = v
+	}
+	if activeBackend() == backendHybrid && enterpriseEnabled() && cookie {
+		for k, v := range enterpriseCatalog() {
+			if base, exists := out[k]; exists {
+				base.EnterpriseBackend = true
+				base.EnterpriseModelID = v.EnterpriseModelID
+				base.EnterpriseAgent = v.EnterpriseAgent
+				out[k] = base
+			} else {
+				out[k] = v
+			}
+		}
 	}
 	return out
 }
@@ -319,6 +353,13 @@ func resolveModel(modelName string) (string, ModelConfig, error) {
 	}
 	mc, ok := availableModels()[modelName]
 	if !ok {
+		if activeBackend() == backendEnterprise && enterpriseEnabled() {
+			if _, exists := enterpriseCatalog()[modelName]; exists && !hasCookie() {
+				return "", ModelConfig{}, fmt.Errorf(
+					"%s requires a signed-in Google Workspace cookie in the cookie pool (or --cookie-file) for Gemini Enterprise",
+					modelName)
+			}
+		}
 		if full, exists := Models[modelName]; exists && full.Retired != "" {
 			return "", ModelConfig{}, fmt.Errorf("%s is retired: %s", modelName, full.Retired)
 		}
@@ -341,7 +382,9 @@ func resolveModel(modelName string) (string, ModelConfig, error) {
 type StreamResult struct {
 	// Emitted 是流式模式下已经通过 onDelta 发出去的文本；非流式为空。
 	Emitted string
-	Raw     string
+	// Text is populated directly by backends that decode structured JSON streams (e.g. Gemini Enterprise).
+	Text string
+	Raw  string
 	// Reasoning 是模型的思考链（只有 3.1 Pro 会产出）。
 	// 上游每次都发，我们以前只取正文、把它扔了。
 	Reasoning string
@@ -468,7 +511,7 @@ var (
 	trailingBareURLRe  = regexp.MustCompile(`https?://[^\s)\]>` + "`" + `"'<]+$`)
 	// 帧尾半截的引用标记（[ / [cite / [cite: 1 …）：下一帧补全后会被 stripCiteMarkers 删掉，
 	// 先发出去就跟已发正文对不上前缀了。
-	trailingCiteRe     = regexp.MustCompile(`\[(?:c(?:i(?:t(?:e(?:_[a-z]*|:[^\]\n]*)?)?)?)?)?$`)
+	trailingCiteRe = regexp.MustCompile(`\[(?:c(?:i(?:t(?:e(?:_[a-z]*|:[^\]\n]*)?)?)?)?)?$`)
 )
 
 // trimUnstableTrailingLink 去掉帧尾还没稳定的 URL / Markdown 自动链接片段（来自 #111）。
@@ -578,7 +621,16 @@ func streamGenerateWithFiles(prompt, latest string, mc ModelConfig, pending []pe
 
 func streamGenerateOnce(prompt, latest string, mc ModelConfig, pending []pendingUpload,
 	onDelta, onReasoning func(string), exclude map[int64]bool) (*StreamResult, error) {
+	if shouldUseEnterprise(mc) {
+		return enterpriseStreamOnce(prompt, latest, mc, pending, onDelta, onReasoning, exclude)
+	}
 	var files []fileRef
+	safeError := func(err error) string {
+		if len(pending) > 0 {
+			return string(fileFailure(err, fileUpstreamFailed))
+		}
+		return err.Error()
+	}
 
 	// 先挑号，再按它上次绑的出口挑代理 —— 同一个账号要尽量固定从同一个 IP 出去，
 	// 否则一个号在几十个出口之间跳，在 Google 眼里就是账号共享的特征。
@@ -595,7 +647,7 @@ func streamGenerateOnce(prompt, latest string, mc ModelConfig, pending []pending
 			return &StreamResult{}, &pinnedAccountError{ID: mc.PinAccountID}
 		}
 		acct = a
-	} else if !anonFirstEligible(mc, len(pending) > 0) {
+	} else if !anonFirstEligible(mc, len(pending) > 0 || mc.AskMeNotebook != nil) {
 		a, s, err := pickAccountForModel(mc, exclude)
 		if err != nil {
 			return &StreamResult{}, err
@@ -707,10 +759,10 @@ func streamGenerateOnce(prompt, latest string, mc ModelConfig, pending []pending
 		// 救不回来：是 cookie 的错就记一次失败，让面板上看得出是哪个号该换了；
 		// 断网、出口被拦不记（见 xsrfErrBlamesCookie）。然后换下一个。
 		if xsrfErrBlamesCookie(err) {
-			markCookieByStatus(acct.ID, 401, err.Error())
+			markCookieByStatus(acct.ID, 401, safeError(err))
 		}
 		lastCookieErr = err
-		logf("[cookie] 账号 #%d 不可用，换下一个：%v", acct.ID, err)
+		logf("[cookie] 账号 #%d 不可用，换下一个：%s", acct.ID, safeError(err))
 		if mc.PinAccountID > 0 {
 			acct = nil // pinned: never switch to another account mid-conversation
 			continue
@@ -730,6 +782,9 @@ func streamGenerateOnce(prompt, latest string, mc ModelConfig, pending []pending
 		}
 	}
 	if lastCookieErr != nil && cookieStr == "" {
+		if len(pending) > 0 {
+			return attrib(fileFailure(lastCookieErr, fileUnavailable))
+		}
 		if mc.PinAccountID > 0 {
 			return attrib(&pinnedAccountError{ID: mc.PinAccountID, Err: lastCookieErr})
 		}
@@ -745,6 +800,10 @@ func streamGenerateOnce(prompt, latest string, mc ModelConfig, pending []pending
 		cookieID, cookieLabel = 0, ""
 	}
 
+	if mc.AskMeNotebook != nil && cookieStr == "" {
+		return attrib(errors.New("notebook input requires an active Google account"))
+	}
+
 	// endpoint 要等号和出口都定下来才能拼：
 	//   - 路径带 /u/N 才落到第 N 个号，而上面的循环可能换了号（序号跟着变）
 	//   - currentBL 可能顺手踢一次后台抓取，那个抓取必须跟正式请求走同一个出口，
@@ -758,15 +817,13 @@ func streamGenerateOnce(prompt, latest string, mc ModelConfig, pending []pending
 	// 附件上传要 cookie，而且必须走跟正式请求同一个号、同一个出口，所以排在这里。
 	if len(pending) > 0 {
 		if cookieStr == "" {
-			return attrib(fmt.Errorf("attachment input needs a Google account cookie: " +
-				"anonymous uploads succeed but referencing them in a conversation is " +
-				"rejected upstream. Add a cookie in the admin panel (Cookie pool)"))
+			return attrib(fileUnavailable)
 		}
 		nImg, nVid, nAudio, nFile := 0, 0, 0, 0
 		for _, u := range pending {
 			ref, uerr := uploadBytes(cookieStr, authUser, proxyURL, u.Data, u.Name, u.Mime)
 			if uerr != nil {
-				return attrib(fmt.Errorf("上传附件 %s 失败: %w", u.Name, uerr))
+				return attrib(fileFailure(uerr, fileUploadFailed))
 			}
 			files = append(files, fileRef{Ref: ref, Name: u.Name, Kind: u.Kind, Mime: u.Mime})
 			switch {
@@ -865,15 +922,16 @@ func streamGenerateOnce(prompt, latest string, mc ModelConfig, pending []pending
 	if tw != thinkingNormal {
 		inner[96] = 1
 	}
-	applyNoHangSlots(inner, mc.Mode, cookieStr != "",
-		cookieStr != "" && paidAccount(cookieStr, sapisid, xsrfToken, proxyURL, authUser), tw)
+	applyRequestSlots(inner, mc, cookieStr != "", func() bool {
+		return paidAccount(cookieStr, sapisid, xsrfToken, proxyURL, authUser)
+	})
 	// 媒体工具开关。填了服务端就换后端模型出图/出乐（响应里带产物引用，字节要另取）。
 	if mc.Tool > 0 {
 		inner[49] = mc.Tool
 	}
 	// 带 49=40 时 inner[45] 临时对话不生效（2026-11-30 Ultra 号：49=40 成功 16 次，会话列表多出 16 条；
 	// 不带 49 的成功请求一条没留），自动删会话不能再以「临时对话开着」为由跳过。
-	tempChatHolds := tempChat && inner[49] != 40
+	tempChatHolds := inner[45] == 1 && inner[49] != 40
 	// 视频还要在 inner[55] 指定画幅比例：[[16]]=16:9，[[17]]=9:16（抓包）。
 	if mc.Tool == toolVideo {
 		aspect := 16
@@ -881,6 +939,10 @@ func streamGenerateOnce(prompt, latest string, mc ModelConfig, pending []pending
 			aspect = 17
 		}
 		inner[55] = []interface{}{[]interface{}{aspect}}
+	}
+
+	if mc.AskMeNotebook != nil {
+		mc.AskMeNotebook.applyTo(inner)
 	}
 
 	innerJSON, err := json.Marshal(inner)
@@ -957,7 +1019,7 @@ func streamGenerateOnce(prompt, latest string, mc ModelConfig, pending []pending
 	}
 
 	// 新协议（#43）：同一个 inner，只换传输层；返回的 raw 已包成老格式，下面的判断原样适用。
-	useWC := rtCfg().WebChannel
+	useWC := rtCfg().WebChannel && mc.AskMeNotebook == nil
 	wcReq := wcRequest{
 		Inner: wcInnerWithoutPrompt(inner), Prompt: prompt,
 		HexID: mc.HexID, Mode: mode, Think: mc.thinkWire(),
@@ -996,18 +1058,18 @@ func streamGenerateOnce(prompt, latest string, mc ModelConfig, pending []pending
 			// 出错话术不记进代理健康度：匿名直连也一样出，跟出口无关，算进去会误熔断。
 			// 空闲超时同理不记：首字节已经到了（出口通的），是上游开流后自己卡住，不是出口的锅。
 			if pickedOK && !errors.Is(err, errUpstreamFailureReply) && !errors.Is(err, errIdleTimeout) {
-				recordProxyResult(picked.ID, false, err.Error())
+				recordProxyResult(picked.ID, false, safeError(err))
 			}
 			// 已经往客户端吐过内容就不能重试，否则会重复（思考链也算吐过）。
 			if tracker.emitted != "" || rtracker.emitted != "" {
 				break
 			}
 			if !retryAfterTimeout(err) {
-				logf("上游超时，retry_on_timeout 关着，不再重试: %v", err)
+				logf("上游超时，retry_on_timeout 关着，不再重试: %s", safeError(err))
 				break
 			}
 			if attempt < rtCfg().RetryAttempts-1 {
-				logf("retry %d/%d: %v", attempt+1, rtCfg().RetryAttempts, err)
+				logf("retry %d/%d: %s", attempt+1, rtCfg().RetryAttempts, safeError(err))
 				time.Sleep(time.Duration(rtCfg().RetryDelaySec) * time.Second)
 			}
 			continue
@@ -1028,7 +1090,12 @@ func streamGenerateOnce(prompt, latest string, mc ModelConfig, pending []pending
 					continue
 				}
 			}
-			lastErr = fmt.Errorf("upstream HTTP %d: %s", statusCode, truncate(string(raw), 200))
+			lastErr = fmt.Errorf("upstream HTTP %d", statusCode)
+			if len(pending) == 0 {
+				lastErr = fmt.Errorf("%w: %s", lastErr, truncate(string(raw), 200))
+			} else if statusCode == http.StatusGatewayTimeout || statusCode == http.StatusRequestTimeout {
+				lastErr = fileUpstreamTimeout
+			}
 			lastStatus = statusCode
 			if pickedOK {
 				recordProxyResult(picked.ID, false, lastErr.Error())
@@ -1119,7 +1186,7 @@ func streamGenerateOnce(prompt, latest string, mc ModelConfig, pending []pending
 				cookieStr, sapisid, xsrfToken, proxyURL, mime, authUser)
 			result.ConvRCID = rcid
 			if aerr != nil {
-				logf("[media] 取回产物失败: %v", aerr)
+				logf("[media] 取回产物失败: %s", safeError(aerr))
 				result.MediaErr = aerr
 			} else {
 				result.Artifacts = arts
@@ -1135,7 +1202,7 @@ func streamGenerateOnce(prompt, latest string, mc ModelConfig, pending []pending
 		//
 		// 开了临时对话却被 49=40 废掉、或因视频/音乐没发临时对话时也删：用户要的是「不留会话」，
 		// 没开 auto_delete 也照删。这里在取回产物之后，删了不影响下载。
-		if (rtCfg().AutoDeleteConversation || temporaryChatEligible()) && !tempChatHolds && cookieStr != "" && xsrfToken != "" {
+		if mc.AskMeNotebook == nil && (rtCfg().AutoDeleteConversation || temporaryChatEligible()) && !tempChatHolds && cookieStr != "" && xsrfToken != "" {
 			if cid := extractConversationID(string(raw)); cid != "" {
 				go deleteConversation(cid, cookieStr, sapisid, xsrfToken, proxyURL, authUser)
 			}
@@ -1143,7 +1210,7 @@ func streamGenerateOnce(prompt, latest string, mc ModelConfig, pending []pending
 		return result, nil
 	}
 	if lastErr != nil {
-		markCookieByStatus(cookieID, lastStatus, lastErr.Error())
+		markCookieByStatus(cookieID, lastStatus, safeError(lastErr))
 	}
 	return attrib(lastErr)
 }
@@ -1597,6 +1664,10 @@ func hasContentFrame(raw string) bool {
 // extractResponseText parses StreamGenerate's wrb.fr stream and returns the
 // last non-empty text chunk (matches Python extract_response_text behavior).
 func extractResponseText(raw string) string {
+	return extractResponseTextWithCitations(raw, false)
+}
+
+func extractResponseTextWithCitations(raw string, keepCitations bool) string {
 	var texts []string
 	for _, line := range strings.Split(raw, "\n") {
 		texts = append(texts, renderedTextsInLine(line, true)...)
@@ -1604,6 +1675,9 @@ func extractResponseText(raw string) string {
 	for i := len(texts) - 1; i >= 0; i-- {
 		if strings.TrimSpace(texts[i]) != "" {
 			cleaned := cleanGeminiText(texts[i])
+			if keepCitations {
+				cleaned = strings.TrimSpace(codeArtifactRe.ReplaceAllString(texts[i], ""))
+			}
 			if cleaned == "" {
 				// 整条回复都是代码执行产物（问数学/算式时模型直接跑代码），清洗后被剥空。
 				// 别返回空——那样 callGemini 会当"无内容帧"报 502，用户看到的是调用失败。

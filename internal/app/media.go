@@ -561,13 +561,13 @@ func deleteConversation(cid, cookie, sapisid, xsrf, proxyURL string, authuser in
 	headers := buildGeminiHeaders(cookie, sapisid, "")
 	setAuthUserHeaders(headers, authuser)
 	delete(headers, "x-goog-ext-525001261-jspb")
-	status, _, body, err := uploadPost(endpoint, headers, []byte(form.Encode()), proxyURL)
+	status, _, _, err := uploadPost(endpoint, headers, []byte(form.Encode()), proxyURL)
 	if err != nil {
-		logf("[autodel] 删会话 %s 失败: %v", cid, err)
+		logf("[autodel] 删会话 %s 失败", cid)
 		return
 	}
 	if status != 200 {
-		logf("[autodel] 删会话 %s 返回 HTTP %d: %s", cid, status, truncate(string(body), 120))
+		logf("[autodel] 删会话 %s 返回 HTTP %d", cid, status)
 		return
 	}
 	logf("[autodel] 已删会话 %s", cid)
@@ -928,10 +928,10 @@ func fetchUnrequestedMedia(mc ModelConfig, res *StreamResult, cookie, sapisid, x
 	if cid == "" {
 		cid = extractConversationID(res.Raw)
 	}
-	logf("[media] 请求的是 %s，上游切到了 %s，取回它生成的产物", mc.Upstream, res.UpstreamModel)
+	logf("[media] 取回上游生成的产物")
 	arts, _, err := fetchMediaArtifacts(tool, res.Raw, cid, rid, cookie, sapisid, xsrf, proxyURL, mime, authuser)
 	if err != nil {
-		logf("[media] 取回产物失败: %v", err)
+		logf("[media] 取回产物失败")
 		res.MediaErr = err
 		return
 	}

@@ -77,6 +77,15 @@ type Config struct {
 	// 重试。0 = 关（默认）。总超时（request_timeout_sec）管不到"首字节到了但之后挂着"，
 	// 这个补那个缺口。只老协议（StreamGenerate）生效，见 gemini.go 的 readBodyWithIdle。
 	StreamIdleTimeoutSec int `json:"stream_idle_timeout_sec"`
+
+	// Gemini Enterprise (vertexaisearch.cloud.google.com) backend settings.
+	UpstreamBackend         string   `json:"upstream_backend"` // "gemini" (default), "enterprise", or "hybrid"
+	EnterpriseConfigID      string   `json:"enterprise_config_id"`
+	EnterpriseLocation      string   `json:"enterprise_location"`
+	EnterpriseOrigin        string   `json:"enterprise_origin"`
+	EnterpriseWebSearch     bool     `json:"enterprise_web_search"`
+	EnterpriseDeleteSession bool     `json:"enterprise_delete_session"`
+	EnterpriseDataStores    []string `json:"enterprise_data_stores"`
 }
 
 var (
@@ -123,8 +132,13 @@ func defaultConfig() Config {
 		ImageUpscale:           false,
 		WebChannel:             false,
 		FirefoxFingerprint:     false,
-		StrictModel:            false,
-		StrictModelCooldownMin: 300,
+		StrictModel:             false,
+		StrictModelCooldownMin:  300,
+		UpstreamBackend:         "",
+		EnterpriseLocation:      defaultEnterpriseLocation,
+		EnterpriseOrigin:        defaultEnterpriseOrigin,
+		EnterpriseWebSearch:     true,
+		EnterpriseDeleteSession: true,
 	}
 }
 

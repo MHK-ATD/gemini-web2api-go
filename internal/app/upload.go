@@ -2,7 +2,6 @@ package app
 
 import (
 	"bytes"
-	"fmt"
 	"io"
 	"net/http"
 	"strconv"
@@ -30,10 +29,10 @@ func uploadBytes(cookie string, authuser int, proxyURL string, data []byte, file
 	}
 	pushID, pctx, err := getUploadTokens(cookie, authuser, proxyURL)
 	if err != nil {
-		return "", fmt.Errorf("取上传页面参数失败: %w", err)
+		return "", fileFailure(err, fileUploadFailed)
 	}
 	if pushID == "" {
-		return "", fmt.Errorf("页面里没有 push_id，无法上传")
+		return "", fileUpstreamFailed
 	}
 
 	base := map[string]string{
@@ -72,17 +71,17 @@ func uploadBytes(cookie string, authuser int, proxyURL string, data []byte, file
 		"X-Goog-Upload-Header-Content-Length": strconv.Itoa(len(data)),
 		"X-Goog-Upload-Header-Content-Type":   fileMIME,
 	})
-	status, respHead, body, err := uploadPost(uploadStartURL(authuser), startHeaders,
+	status, respHead, _, err := uploadPost(uploadStartURL(authuser), startHeaders,
 		[]byte("File name: "+sanitizeUploadName(filename)), proxyURL)
 	if err != nil {
-		return "", fmt.Errorf("上传 start 失败: %w", err)
+		return "", fileFailure(err, fileUploadFailed)
 	}
 	if status != 200 {
-		return "", fmt.Errorf("上传 start 返回 HTTP %d: %s", status, truncate(string(body), 160))
+		return "", fileUploadFailed
 	}
 	putURL := respHead["x-goog-upload-url"]
 	if putURL == "" {
-		return "", fmt.Errorf("上传 start 没返回 x-goog-upload-url")
+		return "", fileUpstreamFailed
 	}
 
 	// 发字节并 finalize
@@ -91,18 +90,18 @@ func uploadBytes(cookie string, authuser int, proxyURL string, data []byte, file
 		"X-Goog-Upload-Command": "upload, finalize",
 		"X-Goog-Upload-Offset":  "0",
 	})
-	status, _, body, err = uploadPost(putURL, upHeaders, data, proxyURL)
+	status, _, body, err := uploadPost(putURL, upHeaders, data, proxyURL)
 	if err != nil {
-		return "", fmt.Errorf("上传 finalize 失败: %w", err)
+		return "", fileFailure(err, fileUploadFailed)
 	}
 	if status != 200 {
-		return "", fmt.Errorf("上传 finalize 返回 HTTP %d: %s", status, truncate(string(body), 160))
+		return "", fileUploadFailed
 	}
 	// 响应体就是引用路径。不以 "/" 开头说明拿到的是错误页，填进 payload 服务端
 	// 未必报错，但模型看到的附件是空的。
 	ref := strings.TrimSpace(string(body))
 	if !strings.HasPrefix(ref, "/") {
-		return "", fmt.Errorf("上传返回的不是引用路径: %s", truncate(ref, 160))
+		return "", fileUpstreamFailed
 	}
 	return ref, nil
 }

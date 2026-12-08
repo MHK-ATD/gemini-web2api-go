@@ -139,7 +139,7 @@ func refreshXSRF(key, cookie string, authuser int, proxyURL string) {
 			cur.refreshing = false
 			xsrfCache[key] = cur
 		}
-		logf("[xsrf] 后台提前刷新失败，旧 token 继续用到过期: %v", err)
+		logf("[xsrf] 后台提前刷新失败，旧 token 继续用到过期")
 		return
 	}
 	xsrfCache[key] = fresh
@@ -162,7 +162,7 @@ func getUploadTokens(cookie string, authuser int, proxyURL string) (pushID, pctx
 		return "", "", err
 	}
 	if e.pushID == "" {
-		return "", "", fmt.Errorf("no Push-ID in page (cannot upload files)")
+		return "", "", fileUpstreamFailed
 	}
 	// 没有 SNlM0e 的条目不进缓存，否则 getXSRF 会拿到空 token 当成功。
 	if e.token != "" {

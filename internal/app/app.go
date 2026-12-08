@@ -42,6 +42,14 @@ func Run() {
 	dbPath := flag.String("db", "", "SQLite path (default: ./data/gemini.db)")
 	adminToken := flag.String("admin-token", "", "admin token (empty = no auth, only safe on 127.0.0.1)")
 	apiKey := flag.String("api-key", "", "API key for /v1/* (locked). Empty = use kv-table key (auto-gen on first boot, mutable from admin UI)")
+	apiKeyFile := flag.String("api-key-file", "", "path to API key file (fallback: API_KEY_FILE)")
+	adminTokenFile := flag.String("admin-token-file", "", "path to admin token file (fallback: ADMIN_TOKEN_FILE)")
+	backend := flag.String("backend", "", "upstream backend: gemini, enterprise, or hybrid (fallback: UPSTREAM_BACKEND)")
+	enterpriseConfigID := flag.String("enterprise-config-id", "", "Gemini Enterprise widget configId from vertexaisearch.cloud.google.com/home/cid/<id> (fallback: ENTERPRISE_CONFIG_ID)")
+	enterpriseLocationFlag := flag.String("enterprise-location", "", "Gemini Enterprise location (default: global; fallback: ENTERPRISE_LOCATION)")
+	enterpriseDataStores := flag.String("enterprise-data-stores", "", "comma-separated Discovery Engine data store resource names (fallback: ENTERPRISE_DATA_STORES)")
+	enterpriseNoDelete := flag.Bool("enterprise-keep-sessions", false, "do not delete Gemini Enterprise sessions after stateless turns")
+	enterpriseNoSearch := flag.Bool("enterprise-no-web-search", false, "disable Google Search grounding on Gemini Enterprise requests")
 	showVersion := flag.Bool("version", false, "print version and exit")
 	flag.Parse()
 
@@ -74,6 +82,52 @@ func Run() {
 	}
 	if envTok := os.Getenv("ADMIN_TOKEN"); envTok != "" && cfg.AdminToken == "" {
 		cfg.AdminToken = envTok
+	}
+	if *backend != "" {
+		cfg.UpstreamBackend = *backend
+	} else if envB := os.Getenv("UPSTREAM_BACKEND"); envB != "" && cfg.UpstreamBackend == "" {
+		cfg.UpstreamBackend = envB
+	}
+	if *enterpriseConfigID != "" {
+		cfg.EnterpriseConfigID = *enterpriseConfigID
+	} else if envCID := os.Getenv("ENTERPRISE_CONFIG_ID"); envCID != "" && cfg.EnterpriseConfigID == "" {
+		cfg.EnterpriseConfigID = envCID
+	}
+	if *enterpriseLocationFlag != "" {
+		cfg.EnterpriseLocation = *enterpriseLocationFlag
+	} else if envLoc := os.Getenv("ENTERPRISE_LOCATION"); envLoc != "" {
+		cfg.EnterpriseLocation = envLoc
+	}
+	if dsRaw := *enterpriseDataStores; dsRaw != "" {
+		cfg.EnterpriseDataStores = splitCSVNonEmpty(dsRaw)
+	} else if envDS := os.Getenv("ENTERPRISE_DATA_STORES"); envDS != "" && len(cfg.EnterpriseDataStores) == 0 {
+		cfg.EnterpriseDataStores = splitCSVNonEmpty(envDS)
+	}
+	if *enterpriseNoDelete {
+		cfg.EnterpriseDeleteSession = false
+	}
+	if *enterpriseNoSearch {
+		cfg.EnterpriseWebSearch = false
+	}
+	if activeBackend() == backendEnterprise && cfg.DefaultModel == defaultConfig().DefaultModel {
+		cfg.DefaultModel = "gemini-4-hydrogen"
+	}
+
+	apiSecret, err := loadSecretFile(*apiKeyFile, "API_KEY_FILE")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	adminSecret, err := loadSecretFile(*adminTokenFile, "ADMIN_TOKEN_FILE")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	if apiSecret != "" {
+		*apiKey = apiSecret
+	}
+	if adminSecret != "" {
+		cfg.AdminToken = adminSecret
 	}
 
 	// boot DB and load proxy pool
@@ -190,8 +244,12 @@ func Run() {
 	fmt.Printf("gemini-web2api-go v%s\n", Version)
 	fmt.Printf("  Listening:   http://%s:%d\n", cfg.Host, ln.Addr().(*net.TCPAddr).Port)
 	fmt.Printf("  Base URL:    http://localhost:%d/v1\n", cfg.Port)
-	fmt.Printf("  API key:     %s%s\n", maskKey(resolvedAPIKey),
-		map[bool]string{true: "  (locked by flag/env)", false: "  (mutable in admin UI)"}[apiKeyLocked])
+	if apiSecret != "" {
+		fmt.Println("  API key:     configured (locked by secret file)")
+	} else {
+		fmt.Printf("  API key:     %s%s\n", maskKey(resolvedAPIKey),
+			map[bool]string{true: "  (locked by flag/env)", false: "  (mutable in admin UI)"}[apiKeyLocked])
+	}
 	if cfg.AdminEnabled {
 		authMode := "no auth (open)"
 		if cfg.AdminToken != "" {
@@ -200,6 +258,9 @@ func Run() {
 		fmt.Printf("  Admin UI:    http://localhost:%d/admin  (%s)\n", cfg.Port, authMode)
 	}
 	fmt.Printf("  DB:          %s\n", cfg.DBPath)
+	if enterpriseEnabled() {
+		fmt.Printf("  Backend:     %s (configId=%s, location=%s)\n", activeBackend(), cfg.EnterpriseConfigID, enterpriseLocation())
+	}
 	fmt.Printf("  Models:      %v\n", modelNames)
 	fmt.Printf("  Cookie:      %s\n", cookieStatus)
 	fmt.Printf("  Proxy:       %s\n", proxyStatus)

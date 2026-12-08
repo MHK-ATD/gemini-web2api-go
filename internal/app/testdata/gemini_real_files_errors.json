@@ -1,0 +1,267 @@
+{
+  "schema": "askme-gemini-real-files-errors/1",
+  "contract": {
+    "event": "askme_file_error",
+    "json_type": "askme_file_error",
+    "codes": [
+      "unsupported_file_type",
+      "file_too_large",
+      "invalid_file",
+      "file_unavailable",
+      "upload_failed",
+      "upstream_timeout",
+      "upstream_failure"
+    ],
+    "http_status": {
+      "unsupported_file_type": 415,
+      "file_too_large": 413,
+      "invalid_file": 400,
+      "file_unavailable": 403,
+      "upload_failed": 502,
+      "upstream_timeout": 504,
+      "upstream_failure": 502
+    }
+  },
+  "cases": [
+    {
+      "id": "http_unsupported_file_type",
+      "origin": "bridge",
+      "kind": "http",
+      "mode": "chat",
+      "status": 415,
+      "content_type": "application/json",
+      "code": "unsupported_file_type",
+      "body": "{\"error\":{\"type\":\"askme_file_error\",\"code\":\"unsupported_file_type\"}}"
+    },
+    {
+      "id": "http_file_too_large",
+      "origin": "bridge",
+      "kind": "http",
+      "mode": "chat",
+      "status": 413,
+      "content_type": "application/json",
+      "code": "file_too_large",
+      "body": "{\"error\":{\"type\":\"askme_file_error\",\"code\":\"file_too_large\"}}"
+    },
+    {
+      "id": "http_invalid_file",
+      "origin": "bridge",
+      "kind": "http",
+      "mode": "chat",
+      "status": 400,
+      "content_type": "application/json",
+      "code": "invalid_file",
+      "body": "{\"error\":{\"type\":\"askme_file_error\",\"code\":\"invalid_file\"}}"
+    },
+    {
+      "id": "http_file_unavailable",
+      "origin": "bridge",
+      "kind": "http",
+      "mode": "chat",
+      "status": 403,
+      "content_type": "application/json",
+      "code": "file_unavailable",
+      "body": "{\"error\":{\"type\":\"askme_file_error\",\"code\":\"file_unavailable\"}}"
+    },
+    {
+      "id": "http_upload_failed",
+      "origin": "bridge",
+      "kind": "http",
+      "mode": "chat",
+      "status": 502,
+      "content_type": "application/json",
+      "code": "upload_failed",
+      "body": "{\"error\":{\"type\":\"askme_file_error\",\"code\":\"upload_failed\"}}"
+    },
+    {
+      "id": "http_upstream_timeout",
+      "origin": "bridge",
+      "kind": "http",
+      "mode": "chat",
+      "status": 504,
+      "content_type": "application/json",
+      "code": "upstream_timeout",
+      "body": "{\"error\":{\"type\":\"askme_file_error\",\"code\":\"upstream_timeout\"}}"
+    },
+    {
+      "id": "http_upstream_failure",
+      "origin": "bridge",
+      "kind": "http",
+      "mode": "chat",
+      "status": 502,
+      "content_type": "application/json",
+      "code": "upstream_failure",
+      "body": "{\"error\":{\"type\":\"askme_file_error\",\"code\":\"upstream_failure\"}}"
+    },
+    {
+      "id": "sse_unsupported_file_type",
+      "origin": "bridge",
+      "kind": "sse",
+      "mode": "chat",
+      "status": 200,
+      "content_type": "text/event-stream",
+      "code": "unsupported_file_type",
+      "body": "event: askme_file_error\ndata: {\"error\":{\"type\":\"askme_file_error\",\"code\":\"unsupported_file_type\"}}\n\n"
+    },
+    {
+      "id": "sse_file_too_large",
+      "origin": "bridge",
+      "kind": "sse",
+      "mode": "chat",
+      "status": 200,
+      "content_type": "text/event-stream",
+      "code": "file_too_large",
+      "body": "event: askme_file_error\ndata: {\"error\":{\"type\":\"askme_file_error\",\"code\":\"file_too_large\"}}\n\n"
+    },
+    {
+      "id": "sse_invalid_file",
+      "origin": "bridge",
+      "kind": "sse",
+      "mode": "chat",
+      "status": 200,
+      "content_type": "text/event-stream",
+      "code": "invalid_file",
+      "body": "event: askme_file_error\ndata: {\"error\":{\"type\":\"askme_file_error\",\"code\":\"invalid_file\"}}\n\n"
+    },
+    {
+      "id": "sse_file_unavailable",
+      "origin": "bridge",
+      "kind": "sse",
+      "mode": "chat",
+      "status": 200,
+      "content_type": "text/event-stream",
+      "code": "file_unavailable",
+      "body": "event: askme_file_error\ndata: {\"error\":{\"type\":\"askme_file_error\",\"code\":\"file_unavailable\"}}\n\n"
+    },
+    {
+      "id": "sse_upload_failed",
+      "origin": "bridge",
+      "kind": "sse",
+      "mode": "chat",
+      "status": 200,
+      "content_type": "text/event-stream",
+      "code": "upload_failed",
+      "body": "event: askme_file_error\ndata: {\"error\":{\"type\":\"askme_file_error\",\"code\":\"upload_failed\"}}\n\n"
+    },
+    {
+      "id": "sse_upstream_timeout",
+      "origin": "bridge",
+      "kind": "sse",
+      "mode": "chat",
+      "status": 200,
+      "content_type": "text/event-stream",
+      "code": "upstream_timeout",
+      "body": "event: askme_file_error\ndata: {\"error\":{\"type\":\"askme_file_error\",\"code\":\"upstream_timeout\"}}\n\n"
+    },
+    {
+      "id": "sse_upstream_failure",
+      "origin": "bridge",
+      "kind": "sse",
+      "mode": "chat",
+      "status": 200,
+      "content_type": "text/event-stream",
+      "code": "upstream_failure",
+      "body": "event: askme_file_error\ndata: {\"error\":{\"type\":\"askme_file_error\",\"code\":\"upstream_failure\"}}\n\n"
+    },
+    {
+      "id": "http_tools_shortcut_upload_failed",
+      "origin": "bridge",
+      "kind": "http",
+      "mode": "tools",
+      "status": 502,
+      "content_type": "application/json",
+      "code": "upload_failed",
+      "body": "{\"error\":{\"type\":\"askme_file_error\",\"code\":\"upload_failed\"}}"
+    },
+    {
+      "id": "http_tools_shortcut_upstream_failure",
+      "origin": "bridge",
+      "kind": "http",
+      "mode": "tools",
+      "status": 502,
+      "content_type": "application/json",
+      "code": "upstream_failure",
+      "body": "{\"error\":{\"type\":\"askme_file_error\",\"code\":\"upstream_failure\"}}"
+    },
+    {
+      "id": "intermediary_bare_413",
+      "origin": "intermediary",
+      "kind": "http",
+      "status": 413,
+      "content_type": "text/html",
+      "code": null,
+      "expect_code": "file_too_large",
+      "body": "<html><body><h1>413 Request Entity Too Large</h1></body></html>\n"
+    },
+    {
+      "id": "intermediary_plain_500",
+      "origin": "intermediary",
+      "kind": "http",
+      "status": 500,
+      "content_type": "text/plain",
+      "code": null,
+      "expect_code": "upstream_failure",
+      "body": "internal error\n"
+    },
+    {
+      "id": "intermediary_malformed_error_json",
+      "origin": "intermediary",
+      "kind": "http",
+      "status": 502,
+      "content_type": "application/json",
+      "code": null,
+      "expect_code": "upstream_failure",
+      "body": "{\"error\":\"bad gateway\"}\n"
+    },
+    {
+      "id": "intermediary_sse_truncated_before_data",
+      "origin": "intermediary",
+      "kind": "sse_malformed",
+      "status": 200,
+      "content_type": "text/event-stream",
+      "code": null,
+      "expect_code": "upstream_failure",
+      "body": "event: askme_file_error\n"
+    },
+    {
+      "id": "intermediary_sse_truncated_json",
+      "origin": "intermediary",
+      "kind": "sse_malformed",
+      "status": 200,
+      "content_type": "text/event-stream",
+      "code": null,
+      "expect_code": "upstream_failure",
+      "body": "event: askme_file_error\ndata: {\"error\":{\"type\":\"askme_file_"
+    },
+    {
+      "id": "intermediary_sse_unknown_code",
+      "origin": "intermediary",
+      "kind": "sse_malformed",
+      "status": 200,
+      "content_type": "text/event-stream",
+      "code": null,
+      "expect_code": "upstream_failure",
+      "body": "event: askme_file_error\ndata: {\"error\":{\"type\":\"askme_file_error\",\"code\":\"synthetic_unknown_code\"}}\n\n"
+    },
+    {
+      "id": "intermediary_sse_extra_message",
+      "origin": "intermediary",
+      "kind": "sse_malformed",
+      "status": 200,
+      "content_type": "text/event-stream",
+      "code": null,
+      "expect_code": "upstream_failure",
+      "body": "event: askme_file_error\ndata: {\"error\":{\"type\":\"askme_file_error\",\"code\":\"upload_failed\",\"message\":\"synthetic detail\"}}\n\n"
+    },
+    {
+      "id": "intermediary_sse_text_after_terminal",
+      "origin": "intermediary",
+      "kind": "sse_malformed",
+      "status": 200,
+      "content_type": "text/event-stream",
+      "code": null,
+      "expect_code": "upload_failed",
+      "body": "event: askme_file_error\ndata: {\"error\":{\"type\":\"askme_file_error\",\"code\":\"upload_failed\"}}\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"synthetic fallback\"}}]}\n\n"
+    }
+  ]
+}
