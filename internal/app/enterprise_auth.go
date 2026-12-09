@@ -42,7 +42,6 @@ var (
 
 	wizWybhlcRe = regexp.MustCompile(`"Wybhlc":"([^"]{10,120})"`)
 	wizEbu6GcRe = regexp.MustCompile(`"ebu6Gc":"([^"]{4,200})"`)
-	wizHiPsbbRe = regexp.MustCompile(`"HiPsbb":(\d+)`)
 	wizLqbZsdRe = regexp.MustCompile(`"LqbZsd":("(?:\\.|[^"\\])*")`)
 )
 
@@ -172,11 +171,10 @@ func parseEnterpriseHTML(html, configID string, fallbackAuthUser int) (enterpris
 	if m := wizEbu6GcRe.FindStringSubmatch(html); len(m) == 2 {
 		out.ServerToken = m[1]
 	}
-	if m := wizHiPsbbRe.FindStringSubmatch(html); len(m) == 2 {
-		if n, err := strconv.Atoi(m[1]); err == nil && n >= 0 {
-			out.AuthUser = n
-		}
-	}
+	// Keep out.AuthUser from fallbackAuthUser (the account's configured authuser).
+	// WIZ_global_data.HiPsbb is a session state flag (commonly 1 even for /u/0),
+	// not the Google multi-login authuser index; sending X-Goog-AuthUser: 1 for a
+	// single-account (/u/0) cookie causes widgetStreamAssist to return HTTP 401.
 	if m := wizLqbZsdRe.FindStringSubmatch(html); len(m) == 2 {
 		var rawJSON string
 		if err := json.Unmarshal([]byte(m[1]), &rawJSON); err == nil {

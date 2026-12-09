@@ -68,8 +68,15 @@ func TestParseEnterpriseHTML(t *testing.T) {
 	if parsed.ServerToken != "srv_tok_12345" {
 		t.Fatalf("unexpected ServerToken: %q", parsed.ServerToken)
 	}
-	if parsed.AuthUser != 1 {
-		t.Fatalf("unexpected AuthUser: %d", parsed.AuthUser)
+	if parsed.AuthUser != 0 {
+		t.Fatalf("unexpected AuthUser (HiPsbb must not override fallbackAuthUser=0): %d", parsed.AuthUser)
+	}
+	parsedMulti, err := parseEnterpriseHTML(html, "736d2c32-ce1f-4126-bdf7-d2582a4780f8", 2)
+	if err != nil {
+		t.Fatalf("parseEnterpriseHTML multi-account error: %v", err)
+	}
+	if parsedMulti.AuthUser != 2 {
+		t.Fatalf("expected fallbackAuthUser=2 to be preserved, got %d", parsedMulti.AuthUser)
 	}
 	if parsed.EngineName != "collections/default_collection/engines/meinhardt_1796635520048" {
 		t.Fatalf("unexpected EngineName: %q", parsed.EngineName)
